@@ -160,6 +160,21 @@ final class AuthTests: XCTestCase {
         XCTAssertNil(request.value(forHTTPHeaderField: "Cookie"))
     }
 
+    func testTheAccountServiceSessionIsAFormPostOfTheRefreshToken() {
+        let auth = AppOrigin("https://auth.example.org")
+        let request = AuthWebSession.request(auth, "client-1", "r+1", "UA")
+        XCTAssertEqual(request.url?.absoluteString, "https://auth.example.org/account/app-session/")
+        XCTAssertEqual(request.httpMethod, "POST")
+        XCTAssertEqual(request.httpBody.flatMap { String(data: $0, encoding: .utf8) }, "client_id=client-1&refresh_token=r%2B1")
+        XCTAssertNil(request.value(forHTTPHeaderField: "Cookie"))
+        XCTAssertNil(request.value(forHTTPHeaderField: "Authorization"))
+        let url = URL(string: "https://auth.example.org/account/app-session/")!
+        let opened = HTTPURLResponse(url: url, statusCode: 204, httpVersion: nil, headerFields: ["Set-Cookie": "sessionid=s9; Path=/; Secure; HttpOnly"])!
+        XCTAssertEqual(AuthWebSession.read(opened)?.map(\.name), ["sessionid"])
+        XCTAssertNil(AuthWebSession.read(HTTPURLResponse(url: url, statusCode: 401, httpVersion: nil, headerFields: [:])!))
+        XCTAssertNil(AuthWebSession.read(HTTPURLResponse(url: url, statusCode: 204, httpVersion: nil, headerFields: ["Set-Cookie": "csrftoken=c; Path=/"])!))
+    }
+
     private let opened: (String) async -> Exchange = { _ in
         .opened([HTTPCookie(properties: [.name: "sessionid", .value: "new", .domain: "app.example.org", .path: "/"])!])
     }

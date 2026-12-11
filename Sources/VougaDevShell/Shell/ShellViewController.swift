@@ -33,6 +33,7 @@ open class ShellViewController: UIViewController, WKNavigationDelegate, WKUIDele
     private lazy var outsideStep = OutsideStep()
     /// The sign-in running in the web view: its PKCE request, until the account service hands the code back.
     private var pendingSignIn: AuthorizeRequest?
+    private var authSessionAt = Date.distantPast
     /// The MIME type of the last main-frame answer: only an HTML page is checked for the site's marker.
     private var mainMIME: String?
     private enum Screen { case working, signingOut, signIn, failed, offlineSignIn, offlineMissing, offlineWelcome, restarting, askPush }
@@ -282,6 +283,19 @@ open class ShellViewController: UIViewController, WKNavigationDelegate, WKUIDele
             } else {
                 pendingSignIn = nil
                 show(.failed)
+            }
+            return
+        }
+        // An account-service page entered from elsewhere while the app is signed in: its session there (two weeks, the
+        // app's sign-in months) opened first from the app's sign-in, never a sign-in page. Once a minute at most: a
+        // refused token only shows the page as it would have been.
+        if action.request.httpMethod == "GET", action.targetFrame?.isMainFrame ?? true, auth.matches(url), !auth.matches(webView.url),
+           pendingSignIn == nil, session.signedIn, Date().timeIntervalSince(authSessionAt) > 60 {
+            decisionHandler(.cancel)
+            authSessionAt = Date()
+            Task {
+                if !(await session.hasAuthSession()) { _ = await session.openAuthSession() }
+                webView.load(URLRequest(url: url))
             }
             return
         }

@@ -108,11 +108,19 @@ public final class SessionKeeper {
         }
     }
 
+    /// [use] with the kept refresh token, between renewals (one rotating it meanwhile would make it stale); false without one.
+    public func withRefreshToken(_ use: @escaping @MainActor (String) async -> Bool) async -> Bool {
+        await serially {
+            guard let token = self.store.refreshToken() else { return false }
+            return await use(token)
+        }
+    }
+
     /// Runs [work] after every earlier one finished. An unstructured task: NOT CANCELLED HALF-WAY, since once the account service
     /// rotated the token the new one must reach the store or the person is out.
-    private func serially(_ work: @escaping @MainActor () async -> Renewal) async -> Renewal {
+    private func serially<T: Sendable>(_ work: @escaping @MainActor () async -> T) async -> T {
         let previous = tail
-        let task = Task { @MainActor () -> Renewal in
+        let task = Task { @MainActor () -> T in
             await previous?.value
             return await work()
         }

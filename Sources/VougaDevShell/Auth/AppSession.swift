@@ -18,6 +18,24 @@ open class AppSession {
     )
     private lazy var exchange = SessionExchange(origin: origin, userAgent: { [unowned self] in self.userAgent },
                                                 acceptLanguage: Self.acceptLanguage, transport: transport)
+    private lazy var authWeb = AuthWebSession(auth: AppOrigin(config.authBaseURL), clientID: config.authClientID,
+                                              userAgent: { [unowned self] in self.userAgent }, transport: transport)
+
+    /// True when the web view has a session at the account service (its pages then open signed in).
+    public func hasAuthSession() async -> Bool {
+        let all = await WKWebsiteDataStore.default().httpCookieStore.allCookies()
+        return SessionCookies.isSignedIn(WebCookies.header(for: AppOrigin(config.authBaseURL), from: all))
+    }
+
+    /// Opens the account service's session in the web view from the app's sign-in ([AuthWebSession]); false when it could not.
+    public func openAuthSession() async -> Bool {
+        await keeper.withRefreshToken { [unowned self] token in
+            guard let cookies = await self.authWeb.open(token) else { return false }
+            for cookie in cookies { await WKWebsiteDataStore.default().httpCookieStore.setCookie(cookie) }
+            return true
+        }
+    }
+
     /// Every call to the site and the account service; with `simulateOffline`, one that always fails.
     public let transport: HttpTransport
     /// The site's pages kept on the phone for when there is no network ([OfflinePages]).
