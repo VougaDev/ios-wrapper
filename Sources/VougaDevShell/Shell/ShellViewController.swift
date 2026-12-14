@@ -39,6 +39,8 @@ open class ShellViewController: UIViewController, WKNavigationDelegate, WKUIDele
     private enum Screen { case working, signingOut, signIn, failed, offlineSignIn, offlineMissing, offlineWelcome, restarting, askPush }
 
     private var screen: Screen?
+    /// The cover is up only until the page under it has drawn ([coverUntilDrawn]); not one of the screens.
+    private var opening = false
     /// The page to open once the session is open (the sign-in's `next`).
     private var afterSignIn: String?
     private var signingOut = false
@@ -136,6 +138,8 @@ open class ShellViewController: UIViewController, WKNavigationDelegate, WKUIDele
             offlineBar.bottomAnchor.constraint(equalTo: view.bottomAnchor),
         ])
         network.onChange = { [weak self] online in self?.networkChanged(online) }
+        // THE APP'S ONE START SCREEN: its cover from the first frame, until the first page has drawn.
+        coverUntilDrawn(text: "")
     }
 
     open override func viewDidAppear(_ animated: Bool) {
@@ -385,6 +389,7 @@ open class ShellViewController: UIViewController, WKNavigationDelegate, WKUIDele
     }
 
     public func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+        if opening { revealWhenDrawn(webView) }
         if screen == .offlineMissing || screen == .offlineWelcome || screen == .restarting { hidePanel() }
         failedURL = nil
         firstPageShown = true
@@ -402,6 +407,7 @@ open class ShellViewController: UIViewController, WKNavigationDelegate, WKUIDele
 
     public func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         webView.scrollView.refreshControl?.endRefreshing()
+        if opening { hidePanel() }  // a redirect never finishes here: this is the page itself, drawn
         notifyNetwork()
         guard let url = webView.url else { return }
         let config = session.config
@@ -498,7 +504,7 @@ open class ShellViewController: UIViewController, WKNavigationDelegate, WKUIDele
         guard let url = URL(string: entry.url), let data = session.offlinePages.archive(entry) else {
             return show(session.offlinePages.entries.isEmpty ? .offlineWelcome : .offlineMissing)
         }
-        hidePanel()
+        if opening { screen = nil } else { hidePanel() }  // the start's cover stays until the kept page draws
         showingKept = url
         loadingKept = true
         offlineBar.show(savedAt: entry.savedAt, restarting: restarting)
@@ -603,6 +609,7 @@ open class ShellViewController: UIViewController, WKNavigationDelegate, WKUIDele
 
     private func show(_ next: Screen) {
         screen = next
+        opening = false
         let name = Strings.appName()
         let mark = session.config.mark
         switch next {
@@ -645,8 +652,27 @@ open class ShellViewController: UIViewController, WKNavigationDelegate, WKUIDele
     }
 
     private func hidePanel() {
+        opening = false
         screen = nil
         panel.isHidden = true
+    }
+
+    /// The cover (mark, name, progress, [text]) stays while the next page loads, never an empty web view in between.
+    private func coverUntilDrawn(text: String) {
+        screen = nil
+        panel.show(title: Strings.appName(), text: text, button: nil, image: session.config.mark, brand: true)
+        opening = true
+    }
+
+    /// The cover comes down once the committed page has drawn: its document ready and a frame painted. WebKit has no
+    /// paint callback, and didFinish waits for every picture. A page replaced meanwhile leaves it to the next one.
+    private func revealWhenDrawn(_ web: WKWebView) {
+        let drawn = "await new Promise(r => { const go = () => requestAnimationFrame(() => setTimeout(r)); "
+            + "document.readyState === 'loading' ? document.addEventListener('DOMContentLoaded', go) : go(); }); return true;"
+        web.callAsyncJavaScript(drawn, in: nil, in: .defaultClient) { [weak self] result in
+            guard let self, case .success = result, self.opening, web === self.webView else { return }
+            self.hidePanel()
+        }
     }
 
     private func onPanelButton() {
@@ -717,7 +743,7 @@ open class ShellViewController: UIViewController, WKNavigationDelegate, WKUIDele
             Task {
                 guard let (url, request) = await browser.prepare(extra: extra) else { return show(.offlineSignIn) }
                 pendingSignIn = request
-                hidePanel()
+                coverUntilDrawn(text: Strings.text("shell_signin_working"))
                 webView.load(URLRequest(url: url))
             }
             return
@@ -795,7 +821,7 @@ open class ShellViewController: UIViewController, WKNavigationDelegate, WKUIDele
     }
 
     private func openAfterSignIn() {
-        hidePanel()
+        coverUntilDrawn(text: Strings.text("shell_signin_working"))
         let target = afterSignIn ?? home
         afterSignIn = nil
         open(target)
@@ -822,7 +848,7 @@ open class ShellViewController: UIViewController, WKNavigationDelegate, WKUIDele
 
     /// Not signed in, the site's public pages ([ShellConfig.signInFirst] false).
     private func openSignedOut(_ url: String) {
-        hidePanel()
+        coverUntilDrawn(text: "")
         open(url)
     }
 
